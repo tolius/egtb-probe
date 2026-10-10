@@ -34,6 +34,31 @@ namespace
 	static Bitboard FileBB[FILE_NB] = { FileABB, FileABB << 1, FileABB << 2, FileABB << 3, FileABB << 4, FileABB << 5, FileABB << 6, FileABB << 7 };
 	static Bitboard RankBB[RANK_NB] = { Rank1BB, Rank1BB << 8, Rank1BB << 16, Rank1BB << 24, Rank1BB << 32, Rank1BB << 40, Rank1BB << 48, Rank1BB << 56 };
 #endif
+
+	/// Sets up the position. Atomic: false if a side doesn't have exactly one king (checked
+	/// in the FEN, Position::set() needs both kings) or the side not to move is in check
+	/// (kings next to each other can't give check).
+	bool set_position(Position& pos, const string& fen, StateInfo& st)
+	{
+#ifdef ATOMIC
+		const string board = fen.substr(0, fen.find(' '));
+		if (count(board.begin(), board.end(), 'K') != 1 || count(board.begin(), board.end(), 'k') != 1)
+		{
+			cout << "ERROR " << fen << ": each side must have exactly one king" << endl;
+			return false;
+		}
+#endif
+		pos.set(fen, false, TB_VARIANT, &st, Threads.main());
+#ifdef ATOMIC
+		const Color them = ~pos.side_to_move();
+		if (!pos.kings_adjacent() && (pos.attackers_to(pos.square<KING>(them)) & pos.pieces(~them)))
+		{
+			cout << "ERROR " << fen << ": the side not to move is in check" << endl;
+			return false;
+		}
+#endif
+		return true;
+	}
 }
 
 
@@ -51,7 +76,11 @@ string move2san(Position& pos, const Move& move)
 	/// Look ahead for checkmate.
 	StateInfo st;
 	pos.do_move(move, st);
-	bool is_mate = is_anti_win(pos);
+#ifdef ATOMIC
+	bool is_mate = is_game_loss(pos); // checkmate or the opponent's king has exploded
+#else
+	bool is_mate = is_game_win(pos);
+#endif
 	pos.undo_move(move);
 
 	Square from = from_sq(move);
@@ -62,7 +91,7 @@ string move2san(Position& pos, const Move& move)
 	if (type_of(piece) != PAWN)
 		san << " PNBRQK"[type_of(piece)];
 
-	if (piece != PAWN)
+	if (type_of(piece) != PAWN)
 	{
 		/// Get ambiguous move candidates.
 		/// Relevant candidates: not exactly the current move, but to the same square.
@@ -124,10 +153,22 @@ string move2san(Position& pos, const Move& move)
 }
 
 
+/// Whether the move wins for the side making it (dtw is from the opponent's point of view).
+/// Atomic: 0 = the move checkmates or explodes the opponent's king; antichess: 0 = the
+/// opponent has no pieces or no moves left, a win for the opponent.
+bool is_win_move(int16_t dtw)
+{
+#ifdef ATOMIC
+	return dtw <= 0;
+#else
+	return dtw < 0;
+#endif
+}
+
 bool comp_moves(const MoveInfo& a, const MoveInfo& b)
 {
-	if ((a.dtw >= 0) != (b.dtw >= 0))
-		return a.dtw < 0;
+	if (is_win_move(a.dtw) != is_win_move(b.dtw))
+		return is_win_move(a.dtw);
 
 	if (a.is_dtz_ok == b.is_dtz_ok)
 		return a.dtw > b.dtw;
@@ -137,7 +178,7 @@ bool comp_moves(const MoveInfo& a, const MoveInfo& b)
 	if (a_draw != b_draw)
 		return a_draw;
 
-	return a.dtw >= 0 ? b.is_dtz_ok : a.is_dtz_ok;
+	return is_win_move(a.dtw) ? a.is_dtz_ok : b.is_dtz_ok;
 }
 
 
@@ -147,7 +188,8 @@ std::tuple<int16_t, uint8_t, bool> probe_fen(const std::string& fen)
 	{
 		StateInfo st;
 		Position pos;
-		pos.set(fen, false, ANTI_VARIANT, &st, Threads.main());
+		if (!set_position(pos, fen, st))
+			return { 0, 0, false };
 		int16_t tb_val;
 		uint8_t tb_dtz;
 		bool is_error = TB_Reader::probe_EGTB(pos, tb_val, tb_dtz);
@@ -177,28 +219,23 @@ std::vector<MoveInfo> get_endgame_moves(const std::string& fen)
 	{
 		StateInfo st;
 		Position pos;
-		pos.set(fen, false, ANTI_VARIANT, &st, Threads.main());
+		if (!set_position(pos, fen, st))
+			return vector<MoveInfo>();
 
 		for (const auto& move_i : MoveList<LEGAL>(pos))
 		{
 			string san = move2san(pos, move_i.move);
 			StateInfo st_i;
 			pos.do_move(move_i.move, st_i);
-			if (is_anti_win(pos))
-			{
-				tb_moves.emplace_back(san, move_i.move, 0, 0);
-			}
-			else
-			{
-				assert(!is_anti_loss(pos));
-				int16_t tb_val;
-				uint8_t tb_dtz;
-				bool is_error = TB_Reader::probe_EGTB(pos, tb_val, tb_dtz);
-				if (is_error)
-					return vector<MoveInfo>();
-				int dtz_max = 100 - pos.rule50_count();
-				tb_moves.emplace_back(san, move_i.move, tb_val, tb_dtz, tb_dtz <= dtz_max);
-			}
+			// Game ends (no table lookup) are handled by the reader: antichess: no pieces
+			// or no moves left; atomic: checkmate, an exploded king, bare kings
+			int16_t tb_val;
+			uint8_t tb_dtz;
+			bool is_error = TB_Reader::probe_EGTB(pos, tb_val, tb_dtz);
+			if (is_error)
+				return vector<MoveInfo>();
+			int dtz_max = 100 - pos.rule50_count();
+			tb_moves.emplace_back(san, move_i.move, tb_val, tb_dtz, tb_dtz <= dtz_max);
 			pos.undo_move(move_i.move);
 		}
 	}
@@ -220,7 +257,8 @@ std::string next_fen(const std::string& fen, Move move)
 {
 	StateInfo st;
 	Position pos;
-	pos.set(fen, false, ANTI_VARIANT, &st, Threads.main());
+	if (!set_position(pos, fen, st))
+		return string();
 	StateInfo st_next;
 	pos.do_move(move, st_next);
 	return pos.fen();
@@ -228,9 +266,14 @@ std::string next_fen(const std::string& fen, Move move)
 
 bool init_EGTB(const std::string& egtb_path)
 {
-	Tablebases::init(ANTI_VARIANT, egtb_path);
+	Tablebases::init(TB_VARIANT, egtb_path);
 	TB_Reader::init(egtb_path, true);
-	return (TB_Reader::tb_cache.size() >= 714);
+#ifdef ATOMIC
+	constexpr size_t NUM_TABLES = 35; // 3-4 pieces (no KvK table: bare kings are a draw)
+#else
+	constexpr size_t NUM_TABLES = 714; // 2-4 pieces
+#endif
+	return (TB_Reader::tb_cache.size() >= NUM_TABLES);
 }
 
 void init(int argc, char* argv[])

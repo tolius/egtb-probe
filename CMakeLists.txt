@@ -74,41 +74,44 @@ set(EGTB_SRC
 )
 source_group("EGTB" FILES ${EGTB_SRC})
 
-add_executable(${PROJECT_NAME}
-	${TB_SRC}
-	${EGTB_SRC}
-	src/main.cpp
-	src/egtb.h
-	src/egtb.cpp
-)
+# One executable per variant (the reader is compiled for one variant):
+# egtb_probe_anti reads antichess tables (.an0), egtb_probe_atomic atomic tables (.at0)
+foreach(VARIANT anti atomic)
+	set(TARGET ${PROJECT_NAME}_${VARIANT})
+	string(TOUPPER ${VARIANT} VARIANT_DEFINE)
 
-target_compile_definitions(${PROJECT_NAME}
-	PRIVATE ANTI
-	PRIVATE USE_POPCNT
-	PRIVATE USE_PEXT
-)
+	add_executable(${TARGET}
+		${TB_SRC}
+		${EGTB_SRC}
+		src/main.cpp
+		src/egtb.h
+		src/egtb.cpp
+	)
 
-if (WIN32)
-	target_link_libraries(${PROJECT_NAME}
-		$<TARGET_OBJECTS:dictzip>
+	target_compile_definitions(${TARGET}
+		PRIVATE ${VARIANT_DEFINE}
+		PRIVATE USE_POPCNT
+		PRIVATE USE_PEXT
 	)
-	target_compile_options(${PROJECT_NAME}
-		PRIVATE "/Ox"
-		PRIVATE "/GL"
-	)
-else()
-	target_compile_definitions(${PROJECT_NAME}
-		PRIVATE NDEBUG
-	)
-	find_package(Threads REQUIRED)
-	target_link_libraries(${PROJECT_NAME}
-		$<TARGET_OBJECTS:dictzip>
-		Threads::Threads
-		-lstdc++fs
-	)
-	target_compile_options(${PROJECT_NAME}
-		PRIVATE "-Ofast"
-		PRIVATE "-flto"
-		PRIVATE "-march=${ARCH_FLAGS}"
-	)
-endif()
+
+	if (WIN32)
+		target_link_libraries(${TARGET}
+			$<TARGET_OBJECTS:dictzip>
+		)
+	else()
+		target_compile_definitions(${TARGET}
+			PRIVATE NDEBUG
+		)
+		find_package(Threads REQUIRED)
+		target_link_libraries(${TARGET}
+			$<TARGET_OBJECTS:dictzip>
+			Threads::Threads
+			-lstdc++fs
+		)
+		target_compile_options(${TARGET}
+			PRIVATE "-Ofast"
+			PRIVATE "-flto"
+			PRIVATE "-march=${ARCH_FLAGS}"
+		)
+	endif()
+endforeach()
