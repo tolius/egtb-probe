@@ -269,7 +269,7 @@ bool init_EGTB(const std::string& egtb_path)
 	Tablebases::init(TB_VARIANT, egtb_path);
 	TB_Reader::init(egtb_path, true);
 #ifdef ATOMIC
-	constexpr size_t NUM_TABLES = 35; // 3-4 pieces (no KvK table: bare kings are a draw)
+	constexpr size_t NUM_TABLES = 145; // 3-5 pieces (no KvK table: bare kings are a draw)
 #else
 	constexpr size_t NUM_TABLES = 714; // 2-4 pieces
 #endif
