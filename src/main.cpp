@@ -53,6 +53,13 @@ void test()
 		Test("8/8/8/8/8/8/3RK3/1kr5 w - - 0 1",        7,   7, true ), // KRvKR
 		// The winner's slower line within the 50-move rule
 		Test("8/8/8/K7/1p6/8/8/4R1k1 b - - 0 1",    -118,  99, true ),
+		// The longest lines per category (3-5 pieces, pawns / pawnless, within the 50-move
+		// rule / cursed) not covered above (cursed: DTZ > 100, stored as 101)
+		Test("8/K7/8/8/1p6/8/8/6Rk b - - 0 1",      -122, 101, false), // KRvKP
+		Test("7N/8/8/8/8/8/8/knKQ4 b - - 0 1",      -104, 100, true ), // KQNvKN
+		Test("6K1/7k/8/8/5Q2/8/2n1N3/8 b - - 0 1",  -126, 101, false), // KQNvKN
+		Test("kb6/8/8/P7/3P4/3K4/8/8 w - - 0 1",     145,   1, true ), // KPPvKB
+		Test("8/6k1/7K/2P5/6n1/8/8/6N1 w - - 0 1",   167, 101, false), // KNPvKN
 		// Checkmated: a loss in 0 plies. With the white king on b6 Ka7 would escape:
 		// adjacent kings can't give check, so it's a draw.
 		Test("k7/1Q6/2K5/8/8/8/8/8 b - - 0 1",         0,   0, true ),
